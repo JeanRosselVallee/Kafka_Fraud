@@ -5,6 +5,8 @@ fastparquet
 jinja2
 colorlog
 dataclasses
+scikit-learn
+seaborn
 #pyarrow
 #matplotlib
 #pandas==1.5.3

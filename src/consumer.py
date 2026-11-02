@@ -21,7 +21,7 @@ from logging import Logger
 
 # Configuration
 cycle_duration = 1  # Cycle length in seconds (requirement: 1s)
-window_duration = 3  # Rolling window length in seconds (requirement: 30s)
+window_duration = 30  # Rolling window length in seconds (requirement: 30s)
 topic_name = "transactions"
 group_id = "CG_fraud_detection"
 process_records_from = "latest"  # latest or earliest

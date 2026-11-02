@@ -9,8 +9,8 @@ from logging import Logger
 
 # Set Producer parameters
 topic_name = "transactions"
-max_sample_size = 300
-max_batch_size = 20
+max_sample_size = 300  # value taken from producer at Blent's Github repo
+max_batch_size = 20  # Idem
 
 # Source = Parquet's URL
 source_folder = "~/Documents/Dev/git_projects/Kafka_Fraud/data"
