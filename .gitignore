@@ -156,4 +156,5 @@ cython_debug/
 
 data/
 log/
+draft/
 config/broker_servers.txt

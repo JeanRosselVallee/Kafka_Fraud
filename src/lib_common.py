@@ -13,7 +13,7 @@ from kafka.consumer.fetcher import ConsumerRecord
 path_servers_list = "./config/broker_servers.txt"
 path_log_dir = "./log/"
 
-app_log_level = logging.DEBUG  # DEBUG or INFO
+app_log_level = logging.INFO  # DEBUG shows more messages than INFO
 
 
 @dataclass
@@ -29,6 +29,7 @@ class Transaction:
     oldbalanceDest: float
     newbalanceDest: float
     isFraud: int
+    predIsFraud: int = 0
 
 
 @dataclass
@@ -45,6 +46,91 @@ class Counters:
     fraud_ratio_pct: float = field(default=float('nan'), init=False)
     nb_cycles: int = field(default=1, init=False)
     time_elapsed: float = field(default=0.0, init=False)
+    FP: int = field(default=0, init=False)
+    TP: int = field(default=0, init=False)
+    FN: int = field(default=0, init=False)
+    TN: int = field(default=0, init=False)
+    TP_amount: float = field(default=0.0, init=False)
+
+
+@dataclass
+class Cycle:
+    """Handles per-cycle counters & historizes cycle & window aggregates."""
+
+    idx: int = field(default=0, init=False)
+    logger: object = field(init=True)  # init: required arg at instantiation
+    duration: int = field(default=1, init=True)
+    start: float = field(default=0.0, init=False)
+    df_history: pandas.DataFrame = field(init=False)
+    df_transactions: pandas.DataFrame = field(default_factory=pandas.DataFrame,
+                                              init=False)
+
+    # "default_factory" calls Class' constructor
+    counters: Counters = field(default_factory=Counters, init=False)
+    counter_fieldnames: list[str] = field(
+        default_factory=lambda: [f.name for f in fields(Counters)], init=False)
+
+    def __post_init__(self) -> None:
+        """Initializes empty cycle-history DF
+        & set pandas float display format."""
+
+        self.df_history = pandas.DataFrame(columns=self.counter_fieldnames)
+        pandas.set_option("display.float_format", "{:,.2f}".format)
+
+        self.reset_counters()
+
+    def reset_counters(self) -> None:
+        """Zeroes all counters & reset the cycle start time."""
+
+        self.counters = Counters()
+        self.df_transactions = pandas.DataFrame()
+        self.start = time.time()
+
+    def update_counters(self) -> None:
+        """Adds counts and amounts of all transaction in current cycle."""
+        df_tx = self.df_transactions
+        self.counters.tx_count = len(df_tx)
+        self.counters.total_amount = df_tx["amount"].sum()
+
+        df_is_fraud = (df_tx["isFraud"] == 1)
+        df_pred_is_fraud = (df_tx["predIsFraud"] == 1)
+        self.counters.fraud_count = df_is_fraud.sum()
+        self.counters.fraud_amount = df_tx[df_is_fraud]["amount"].sum()
+        self.counters.TP = (df_is_fraud & df_pred_is_fraud).sum()
+        self.counters.FN = (df_is_fraud & (~ df_pred_is_fraud)).sum()
+        self.counters.FP = ((~ df_is_fraud) & df_pred_is_fraud).sum()
+        self.counters.TN = ((~ df_is_fraud) & (~ df_pred_is_fraud)).sum()
+        self.counters.TP_amount = \
+            df_tx[df_is_fraud & df_pred_is_fraud]["amount"].sum()
+
+    def historize_cycle(self) -> None:
+        """Appends current cycle's counters as a new row;
+        truncates history to window_duration."""
+
+        # Increment cycle index and set cycle referencewindow_duration
+        self.idx += 1
+
+        # Append current cycle's counters to DF history of cycles
+        cycle_counters_dict = asdict(self.counters)
+        self.df_history.loc[self.idx, self.counter_fieldnames] = \
+            [cycle_counters_dict[col] for col in self.counter_fieldnames]
+
+        # Set "cycle_ref" = current cycle's index
+        self.df_history.loc[self.idx, "cycle_ref"] = self.idx
+
+        # Truncate DF history to window duration
+        self.df_history = self.df_history[-1:]
+
+        # Log cycles' stats of current window for Debugging
+        # self.logger.debug(f"cycle.df_history:\n{self.df_history}")
+
+    def check_1st_record(self, record: ConsumerRecord) -> None:
+        """Debug-log the first consumed record's fields."""
+
+        dict_record = record._asdict()
+        str_record = "\n".join(f"{k:>40}: {v}" for k, v in dict_record.items())
+        self.logger.debug("Transaction is found in record's field 'Value':\n" +
+                          str_record)
 
 
 @dataclass
@@ -94,7 +180,7 @@ class RollingWindow:
         "DEBUG shows detail, INFO shows totals only."
 
         # Detail of window's cycles
-        str_detail = f"{cycle.df_history.fillna("").to_string(index=False)}"
+        str_detail = f"{cycle.df_history.fillna('').to_string(index=False)}"
         # Totals of window's cycles
         df_current_window = self.df_history.iloc[-1:]
 
@@ -137,78 +223,6 @@ class RollingWindow:
         str_totals = f"{df_totals.to_string(index=False)}"
         logger.info(f"\n{'=' * 46} Totals of Rolling Windows {'=' * 41}" +
                     f"\n{str_totals}")
-
-
-@dataclass
-class Cycle:
-    """Handles per-cycle counters & historizes cycle & window aggregates."""
-
-    idx: int = field(default=0, init=False)
-    logger: object = field(init=True)  # init: required arg at instantiation
-    duration: int = field(default=1, init=True)
-    start: float = field(default=0.0, init=False)
-    df_history: pandas.DataFrame = field(init=False)
-
-    # "default_factory" calls Class' constructor
-    counters: Counters = field(default_factory=Counters, init=False)
-    counter_fieldnames: list[str] = field(
-        default_factory=lambda: [f.name for f in fields(Counters)], init=False)
-
-    def __post_init__(self) -> None:
-        """Initializes empty cycle-history DF
-        & set pandas float display format."""
-
-        self.df_history = pandas.DataFrame(columns=self.counter_fieldnames)
-        pandas.set_option("display.float_format", "{:,.2f}".format)
-
-        self.reset_counters()
-
-    def reset_counters(self) -> None:
-        """Zeroes all counters & reset the cycle start time."""
-
-        self.counters = Counters()
-        self.start = time.time()
-
-    def update_counters(self, transaction: Transaction) -> None:
-        """Adds counts and amounts of 1 transaction to current cycle."""
-
-        self.counters.tx_count += 1
-        tx_amount = transaction.amount
-        self.counters.total_amount += tx_amount
-
-        if transaction.isFraud == 1:
-            self.counters.fraud_count += 1
-            self.counters.fraud_amount += tx_amount
-
-    def historize_cycle(self, window_duration: int) -> None:
-        """Appends current cycle's counters as a new row;
-        truncates history to window_duration."""
-
-        # Increment cycle index and set cycle reference
-        self.idx += 1
-
-        # Append current cycle's counters to DF history of cycles
-        cycle_counters_dict = asdict(self.counters)
-        self.df_history.loc[self.idx, self.counter_fieldnames] = \
-            [cycle_counters_dict[col] for col in self.counter_fieldnames]
-
-        # Set "cycle_ref" = current cycle's index
-        self.df_history.loc[self.idx, "cycle_ref"] = self.idx
-
-        # Truncate DF history to window duration
-        self.df_history = self.df_history[-window_duration:]
-
-        # Log cycles' stats of current window for Debugging
-        # self.logger.debug(f"{self.df_history}")
-
-    def check_1st_record(self, record: ConsumerRecord) -> None:
-        """Debug-log the first consumed record's fields."""
-
-        dict_record = record._asdict()
-        str_record = f"{'\n'.join(f"{k:>40}: {v}"
-                                  for k, v in dict_record.items())}"
-        self.logger.debug("Transaction is found in record's field 'Value':\n" +
-                          str_record)
 
 
 def get_servers_list() -> list:

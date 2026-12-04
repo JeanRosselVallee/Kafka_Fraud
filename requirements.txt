@@ -7,7 +7,7 @@ colorlog
 dataclasses
 scikit-learn
 seaborn
-#pyarrow
+pyarrow
 #matplotlib
 #pandas==1.5.3
 #kafka-python==2.0.2

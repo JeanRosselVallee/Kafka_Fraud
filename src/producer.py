@@ -15,6 +15,7 @@ max_batch_size = 20  # Idem
 # Source = Parquet's URL
 source_folder = "~/Documents/Dev/git_projects/Kafka_Fraud/data"
 mock_file = source_folder + "/transactions.parquet"
+# mock_file = source_folder + "/fraud_10M.parquet"
 
 # Logging
 logfile_name = "producer.log"
