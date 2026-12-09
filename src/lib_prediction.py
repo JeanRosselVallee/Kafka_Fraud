@@ -55,13 +55,12 @@ def get_df_results(grid_fit):
     df_scores = df_results[['mean_test_score']]
 
     # Concatenate all columns
-    df_results = pandas.concat([df_hyper, df_scores], axis=1)
+    df_results = pandas.concat([df_hyper, df_scores], axis=1) \
+                       .sort_values('mean_test_score', ascending=False)
+                  
 
     # Show Top Results
-    print(f"Top Results: \n{ \
-        df_results.sort_values('mean_test_score', ascending=False) \
-                  .head() \
-    }")
+    print(f"Top Results: \n{df_results.head()}")
 
     return df_results
 
