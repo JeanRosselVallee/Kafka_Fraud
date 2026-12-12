@@ -4,6 +4,7 @@ import logging
 import colorlog
 import json
 import os
+import sys
 from dataclasses import dataclass, fields, field, asdict
 from kafka.admin import KafkaAdminClient
 from kafka.consumer.fetcher import ConsumerRecord
@@ -47,10 +48,12 @@ class Counters:
     nb_cycles: int = field(default=1, init=False)
     time_elapsed: float = field(default=0.0, init=False)
     FP: int = field(default=0, init=False)
-    TP: int = field(default=0, init=False)
-    FN: int = field(default=0, init=False)
     TN: int = field(default=0, init=False)
-    TP_amount: float = field(default=0.0, init=False)
+    FN: int = field(default=0, init=False)
+    TP: int = field(default=0, init=False)
+    FP_pct: float = field(default=0.0, init=False)
+    FN_pct: float = field(default=0.0, init=False)
+    FN_amount: float = field(default=0.0, init=False)
 
 
 @dataclass
@@ -96,12 +99,23 @@ class Cycle:
         df_pred_is_fraud = (df_tx["predIsFraud"] == 1)
         self.counters.fraud_count = df_is_fraud.sum()
         self.counters.fraud_amount = df_tx[df_is_fraud]["amount"].sum()
-        self.counters.TP = (df_is_fraud & df_pred_is_fraud).sum()
-        self.counters.FN = (df_is_fraud & (~ df_pred_is_fraud)).sum()
+
         self.counters.FP = ((~ df_is_fraud) & df_pred_is_fraud).sum()
         self.counters.TN = ((~ df_is_fraud) & (~ df_pred_is_fraud)).sum()
-        self.counters.TP_amount = \
-            df_tx[df_is_fraud & df_pred_is_fraud]["amount"].sum()
+        self.counters.FN = (df_is_fraud & (~ df_pred_is_fraud)).sum()
+        self.counters.TP = (df_is_fraud & df_pred_is_fraud).sum()
+
+        # Missed Fraud FN percentage = FN / P * 100 
+        P = df_is_fraud.sum()
+        self.counters.FN_pct = self.counters.FN / P * 100 if P > 0 else 0.0
+
+        # False Alerts FP percentage = FP / N * 100
+        N = (~ df_is_fraud).sum()
+        self.counters.FP_pct = self.counters.FP / N * 100 if N > 0 else 0.0
+
+        # Missed Fraud FN amount
+        self.counters.FN_amount = \
+            df_tx[df_is_fraud & (~ df_pred_is_fraud)]["amount"].sum()
 
     def historize_cycle(self) -> None:
         """Appends current cycle's counters as a new row;
@@ -220,6 +234,13 @@ class RollingWindow:
         if df_totals["total_amount"].values[0] != 0:
             df_totals["fraud_ratio_pct"] = \
                 df_totals["fraud_amount"] / df_totals["total_amount"] * 100
+
+        # Get global Prediction Errors ratios: FP/N and FN/P
+        P = df_totals["FN"].values[0] + df_totals["TP"].values[0]
+        df_totals["FN_pct"] = df_totals["FN"] / P * 100 if P != 0 else 0.0
+        N = df_totals["FP"].values[0] + df_totals["TN"].values[0]
+        df_totals["FP_pct"] = df_totals["FP"] / N * 100 if N != 0 else 0.0
+
         str_totals = f"{df_totals.to_string(index=False)}"
         logger.info(f"\n{'=' * 46} Totals of Rolling Windows {'=' * 41}" +
                     f"\n{str_totals}")
@@ -257,14 +278,15 @@ def setup_logging(logfile_name: str) -> logging.Logger:
     Returns the app logger.
     """
 
-    global_format = "%(log_color)s%(asctime)s %(message)s"
-
     custom_colors = {
         "DEBUG": "cyan",
         "INFO": "green",
         "WARNING": "yellow",
         "ERROR": "red"
     }
+
+    plain_format = "%(asctime)s %(levelname)s %(message)s"
+    global_format = "%(log_color)s%(asctime)s %(message)s"
 
     # Other Apps" logs with a gray background
     gray_bg = "bg_light_black"
@@ -273,12 +295,21 @@ def setup_logging(logfile_name: str) -> logging.Logger:
     # 1. Root logger for other modules
     # Colored handler with gray background
     other_apps_handler = logging.StreamHandler()
-    other_apps_handler.setFormatter(
-        colorlog.ColoredFormatter(
-            global_format,
-            log_colors=other_apps_colors
+    # Case run on a TTY: colored format
+    is_on_tty = sys.stderr.isatty()
+    if is_on_tty:
+        other_apps_handler.setFormatter(
+            colorlog.ColoredFormatter(
+                global_format,
+                log_colors=other_apps_colors
+            )
         )
-    )
+    # Case run in Cloud: plain format
+    else:
+        other_apps_handler.setFormatter(
+            logging.Formatter(plain_format)
+        )
+
     logging.getLogger().addHandler(other_apps_handler)
     logging.getLogger().setLevel(logging.INFO)
 
@@ -288,23 +319,65 @@ def setup_logging(logfile_name: str) -> logging.Logger:
     custom_logger.propagate = False  # Prevent duplicate output to root logger
 
     # 2.1 Console colored handler
-    custom_handler = colorlog.StreamHandler()
-    custom_handler.setFormatter(
-        colorlog.ColoredFormatter(
-            global_format,
-            log_colors=custom_colors
+    # Case run on a TTY: colored format
+    if is_on_tty:
+        custom_handler = colorlog.StreamHandler()
+        custom_handler.setFormatter(
+            colorlog.ColoredFormatter(
+                global_format,
+                log_colors=custom_colors
+            )
         )
-    )
+    # Case run in Cloud: plain format
+    else:
+        custom_handler = logging.StreamHandler()
+        custom_handler.setFormatter(
+            logging.Formatter(plain_format)
+        )
     custom_logger.addHandler(custom_handler)
 
     # 2.2 File non-colored handler
     os.makedirs(path_log_dir, exist_ok=True)
     logfile_path = os.path.join(path_log_dir, logfile_name)
     file_handler = logging.FileHandler(logfile_path, mode="a")
-    file_handler.setFormatter(logging.Formatter(
-        "%(asctime)s %(levelname)s %(message)s"))
+    file_handler.setFormatter(logging.Formatter(plain_format))
     file_handler.setLevel(logging.DEBUG)
     custom_logger.addHandler(file_handler)
     print(f"Cf. {logfile_path} for logs")
 
     return custom_logger
+
+
+# Multi model consumer
+
+
+def get_band_info(bands, edges, i):
+    print(f"\nBand N° {i}: [{edges[i]:>10,.0f}, {edges[i+1]:>10,.0f}>:" + \
+          f" {len(bands[i]):>10,} records")
+
+
+def split_df_X_in_bands(df_X, bands_edges, verbose=False):
+    bands_X = []
+    for a, b in zip(bands_edges[:-1], bands_edges[1:]):
+        mask = df_X["amount"].between(a, b, inclusive='left')
+        df_band_X_i = df_X[mask]
+        bands_X.append(df_band_X_i)
+        if verbose:
+            get_band_info(bands_X, bands_edges, len(bands_X)-1)
+    return bands_X
+
+
+def predict_by_band(bands_X, model_pipelines):
+    bands_pred = []
+    for df_band_X_i, model_pipeline_i in zip(bands_X, model_pipelines):
+        nb_records = len(df_band_X_i)
+        if nb_records > 0:
+            np_y_pred_i = model_pipeline_i.predict(df_band_X_i)
+            ser_y_pred_i = pandas.Series(np_y_pred_i, index=df_band_X_i.index)
+            bands_pred.append(ser_y_pred_i)
+    return bands_pred
+
+
+def align_by_X_label(df_X, bands_pred):
+    ser_y_pred_aligned = pandas.concat(bands_pred).loc[df_X.index]
+    return ser_y_pred_aligned

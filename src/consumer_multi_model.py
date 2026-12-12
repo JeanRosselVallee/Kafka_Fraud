@@ -24,6 +24,7 @@ import joblib
 import signal
 from sklearn.pipeline import Pipeline
 from pathlib import Path
+import numpy as np
 
 
 # Configuration
@@ -102,13 +103,30 @@ def _sigterm_to_interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
+def apply_model(df_X: pandas.DataFrame,
+                bands_edges: list[int],
+                model_pipelines: list[Pipeline]) -> np.ndarray:
+    """Apply Fraud Prediction model to cycle's transactions"""
+    bands_X = cmn.split_df_X_in_bands(df_X, bands_edges)
+    bands_pred = cmn.predict_by_band(bands_X, model_pipelines)
+    np_y_pred = cmn.align_by_X_label(df_X, bands_pred)
+    return np_y_pred
+
+
 def process_records_in_cycles(consumer: KafkaConsumer, cycle_duration: int,
                               process_records_from: str,
                               window: cmn.RollingWindow,
-                              model_pipeline: Pipeline, features: list[str]
+                              model_pipelines: list[Pipeline],
+                              bands_edges: list[float],
+                              features: list[str]
                               ) -> pandas:
-    """Process records, updating cycle & window counters;
-    on KeyboardInterrupt, log summary and return window history."""
+    """
+    - Process records, updating cycle & window counters;
+    - log summary and return window history:
+      - on KeyboardInterrupt
+      - on SIGTERM (when worker-pool instance is removed).
+        - gcloud run worker-pools update ... --instances=0 --region=...
+    """
 
     # Flag on existence of cycle & window instances
     cycle_and_window_created = False
@@ -148,9 +166,11 @@ def process_records_in_cycles(consumer: KafkaConsumer, cycle_duration: int,
             cycle_ended = (cycle.counters.time_elapsed > cycle.duration)
             if cycle_ended:
 
-                # Apply Fraud Prediction model
-                cycle.df_transactions["predIsFraud"] = model_pipeline.predict(
-                    cycle.df_transactions[features])
+                # Apply Fraud Prediction multi-model
+                cycle.df_transactions["predIsFraud"] = apply_model(
+                    cycle.df_transactions[features],
+                    bands_edges,
+                    model_pipelines)
 
                 cycle.update_counters()
 
@@ -168,9 +188,11 @@ def process_records_in_cycles(consumer: KafkaConsumer, cycle_duration: int,
 
         # Flush last (partial) cycle into window
 
-        # Apply Fraud Prediction model
-        cycle.df_transactions["predIsFraud"] = model_pipeline.predict(
-            cycle.df_transactions[features])
+        # Apply Fraud Prediction multi-model
+        cycle.df_transactions["predIsFraud"] = apply_model(
+            cycle.df_transactions[features],
+            bands_edges,
+            model_pipelines)
 
         cycle.update_counters()
     
@@ -226,31 +248,48 @@ def main() -> pandas:
 
     window = cmn.RollingWindow(duration=window_duration)
 
-    # Load Prediction Models
+    # 1. Prepare Prediction Models
+    
+    # Get model file names
     files_mask = "fraud_model_*.joblib"
-    m_names = [file.name for file in Path("./data/").glob(files_mask)]
-    model_names = sorted(m_names)
+    filenames = [file.name for file in Path(output_dir).glob(files_mask)]
+    sorted_filenames = sorted(filenames)
+    no_files_found = (len(sorted_filenames) == 0)
+    if no_files_found:
+        print(f"ERROR: No model files found: {output_dir}{files_mask}")
+        exit(1)
 
+    # Load model pipelines
+    model_pipelines = []
+    for filename in sorted_filenames:
+        model_pipeline_i = joblib.load(f"{output_dir}{filename}")
+        model_pipelines.append(model_pipeline_i)
 
-
-    model_pipeline = joblib.load("./data/fraud_model.joblib")
+    # Set data bands edges
+    bands_edges_in_millions = [0, 0.2, 0.5, 1.5, 3, 10, np.inf]
+    bands_edges = [edge * 1000000 for edge in bands_edges_in_millions]
 
     # Get features
-    scaler = model_pipeline[:-1]
+    model_pipeline_0 = model_pipelines[0]
+    scaler = model_pipeline_0[:-1]
     features = scaler.get_feature_names_out()
 
-    # Create Consumer
+    # 2. Create Consumer
     consumer = create_consumer(topic_name, process_records_from, group_id)
 
-    # Process records received from Broker
-    df_totals = process_records_in_cycles(consumer, cycle_duration,
-                                          process_records_from, window,
-                                          model_pipeline, features)
+    # 3. Process records received from Broker
+    df_totals = process_records_in_cycles(consumer,
+                                          cycle_duration,
+                                          process_records_from,
+                                          window,
+                                          model_pipelines,
+                                          bands_edges,
+                                          features)
 
-    # Stop all activity linked to the consumer
+    # 4. Stop all activity linked to the consumer
     consumer.close()
 
-    # Return the totals table for pytest
+    # 5. Return the totals table for pytest
     return df_totals
 
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# gcp_prepare.sh — Prepare GCP for consumer deployment (pre-built image).
-# Usage: bash gcp_prepare.sh <PROJECT_ID> <REGION> <REPO_NAME>
+# 2_gcp_prepare.sh 
+# One-shot per project
+# Prepare GCP for consumer deployment (pre-built image).
+# Enables APIs, creates the repo, configures Docker auth.
 
-# Syntax:
-# ./docker/prepare_gcp.sh blent-kafka europe-west1 blent-kafka-repo
+# Usage: bash 2_gcp_prepare.sh <PROJECT_ID> <REGION> <REPO_NAME>
+# ./docker/2_prepare_gcp.sh blent-kafka europe-west1 blent-kafka-repo
 
 # The artifact is the Docker image of the app, stored in a
 # Google Artifact Registry repository hosted on Google Cloud
-# Enables APIs, creates the repo, configures Docker auth.
 
 set -euo pipefail
 

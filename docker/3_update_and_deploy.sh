@@ -20,7 +20,7 @@ echo "==> [2/3] Building local image ${IMAGE_ID}:local"
 docker build -f docker/Dockerfile -t ${IMAGE_ID}:local .
 
 echo "==> [3/3] Pushing and deploying"
-./docker/3_push_image.sh ${PROJECT_ID} ${REGION} ${REPOSITORY_ID} ${NEW_VERSION_TAG}
+./docker/3a_push_image.sh ${PROJECT_ID} ${REGION} ${REPOSITORY_ID} ${NEW_VERSION_TAG}
 
 if gcloud run worker-pools describe "${WORKER_POOL_ID}" --region="${REGION}" &>/dev/null
 then
@@ -28,9 +28,10 @@ then
     gcloud run worker-pools delete "${WORKER_POOL_ID}" --region="${REGION}" --quiet
 fi
 
-./docker/4_deploy_worker.sh ${PROJECT_ID} ${REGION} ${IMAGE_URL}:${NEW_VERSION_TAG} ${WORKER_POOL_ID}
+./docker/3b_deploy_worker.sh ${PROJECT_ID} ${REGION} ${IMAGE_URL}:${NEW_VERSION_TAG} ${WORKER_POOL_ID}
 
 echo "==> To update the number of instances 0 <-> 1"
 echo gcloud run worker-pools update ${WORKER_POOL_ID} --instances=1 --region=${REGION}
 
+echo "==> Cf. logs at https://console.cloud.google.com/run/worker-pools/details/${REGION}/${WORKER_POOL_ID}/observability/logs?project=${PROJECT_ID}"
 echo "✅ Done."

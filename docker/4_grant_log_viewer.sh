@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Gpal: grant read-only IAM roles to a GMail user on a GCP project.
+# Goal: One-shot per guest user: grant read-only IAM roles to a GMail user on a GCP project.
 
 # Roles granted:
 #   - run.viewer       : view Cloud Run services, revisions, etc.
@@ -10,7 +10,7 @@
 # Grant Logging viewer role
 # ---------------------------------------------------------------------------
 # Usage:
-#   ./grant_log_viewer.sh <USER_GMAIL>
+#   ./4_grant_log_viewer.sh <USER_GMAIL>
 
 set -euo pipefail
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# install_docker.sh — installe Docker Engine sur Ubuntu via le dépôt officiel.
-# Usage: bash install_docker.sh
-# À exécuter HORS .venv, depuis n'importe quel dossier.
+# 1_install_docker.sh
+# One-shot
+# installs Docker Engine on Ubuntu via the official repository.
+# Usage: ./src/1_install_docker.sh
+# Run OUTSIDE .venv, from any directory.
 
 set -euo pipefail
 

@@ -69,11 +69,10 @@ def plot_confusion_matrix(np_matrix):
     class_names = ["Non-Fraud", "Fraud"]
     labels = np.array([[f"TN={np_matrix[0,0]}", f"FP={np_matrix[0,1]}"],
                        [f"FN={np_matrix[1,0]}", f"TP={np_matrix[1,1]}"]])
-    plt.figure(figsize=(7,2))
+    plt.figure(figsize=(7, 1))
     sns.heatmap(np_matrix, fmt='', cmap='YlGn',
                 annot=labels,
                 xticklabels=class_names, yticklabels=class_names)
-    plt.title('Confusion Matrix')
     plt.xlabel('Predicted')
     plt.ylabel('Observed')
     plt.show()

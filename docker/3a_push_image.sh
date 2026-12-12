@@ -2,8 +2,9 @@
 # push_image.sh — Tag and push the local consumer image to Artifact Registry.
 # Usage: bash push_image.sh <PROJECT_ID> <REGION> <REPO_NAME> [TAG]
 # Cf. https://console.cloud.google.com/artifacts/docker/blent-kafka/europe-west1/blent-kafka-repo/consumer_docker_image
+# ./docker/3_push_image.sh blent-kafka europe-west1 blent-kafka-repo v2
 
-# 500 Mb free tier. Before pushing a nez version tag, delete old tags:
+# 500 Mb free tier. Before pushing a new version tag, delete old tags:
 #   gcloud artifacts docker images delete ...:v0 --delete-tags.
 
 set -euo pipefail

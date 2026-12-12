@@ -18,10 +18,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Config (IPs Kafka)
 COPY config/broker_servers.txt ./config/broker_servers.txt
 # Python Scripts
-COPY src/consumer.py ./src/consumer.py
+COPY src/consumer_multi_model.py ./src/consumer.py
 COPY src/lib_common.py ./src/lib_common.py
-# Trained Model
-COPY data/fraud_model.joblib ./data/fraud_model.joblib
+# Trained Model Pipelines
+COPY data/fraud_model_?.joblib ./data/
 
 # Run consumer at Docker
 # option -u: logs are visible in Cloud Run
