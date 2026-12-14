@@ -1,92 +1,183 @@
-<div align="center">
-  <a href="https://blent.ai">
-    <img src="https://blent-static-media.s3.eu-west-3.amazonaws.com/images/logo/logo_blent_300x.png" alt="Logo Blent.ai" width="200" />
-  </a>
 
-  <h2 align="center">Détection des anomalies de flux financiers avec Apache Kafka</h2>
+# Real-Time Kafka Fraud Detection Pipeline & Multi-Model Architecture
 
-  <p align="center">
-    Projet Data Engineering - <a href="https://blent.ai">Blent.ai</a>
-    <br />
-    <a href="https://blent.ai/app/projects" target="_blank"><strong>Explorer tous les projets »</strong></a>
-</div>
+A real-time financial stream processing system designed to detect fraudulent banking transactions. Built with Python, Apache Kafka, and `scikit-learn`, this project streams transaction data, applies a monetary amount band multi-model prediction engine, and outputs real-time alert and monitoring metrics. The consumer component is containerized with Docker and deployed to Google Cloud Platform (GCP) using Cloud Run Worker Pools.
 
-<div align="center"><img src="https://blent-static-media.s3.eu-west-3.amazonaws.com/images/projects/badge_kafka_fraud.svg" width="120" alt="Badge du projet" /></div>
+---
 
-## À propos du projet
+<img src="./doc/infographic_Fraud_Detection.png">
 
-Une grande banque en ligne souhaite améliorer sa réactivité face aux transactions frauduleuses afin de servir au mieux ses clients. Pour cela, elle souhaite donc **détecter en temps réel les transactions frauduleuses** qui pourraient survenir sur les comptes de ses clients.
+---
 
-Dans son système, l'entreprise enregistre toutes les transactions dans une base de données. Après réflexions au sein de l'équipe technique, l'entreprise a décidé **d'utiliser Apache Kafka pour y stocker toutes les transactions financières en temps réel** de ses clients. Elle souhaite donc pouvoir utiliser ce système afin d'effectuer des analyses en temps réel et faire remonter les potentielles transactions frauduleuses.
+## Table of Contents
 
-En tant que Data Engineer, il vous est demandé de **mettre en place un consumer qui puisse analyser toutes les transactions en temps réel** et faire remonter les transactions potentiellement frauduleuses. Afin d'aider les Data Scientists à calibrer un modèle de Machine Learning qui puisse identifier les transactions frauduleuses, l'entreprise utilise des robots qui ajoutent artificiellement des fraudes dans les données.
+<div align="center"><b> 🔸
+  <a href="#1-system-architecture">Architecture</a> 🔸
+  <a href="#2-key-features--contributions">Key Features</a> 🔸
+  <a href="#3-machine-learning-strategy">ML Strategy</a> 🔸
+  <a href="#4-real-time-consumer--window-monitoring">Monitoring</a> 🔸
+  <a href="#5-repository-structure">Repository</a> 🔸
+  <a href="#6-deployment--operations">Deployment</a> 🔸
+</b></div>
 
-> TODO : Compléter cette partie pour apporter plus d'informations sur le contexte du projet.
+---
 
-## Étapes du projet
+## 1. System Architecture
 
-- [ ] Construire le consumer pour analyser les transactions
-- [ ] Calibrer un modèle de régression logistique
-- [ ] Détecter en temps réel les cas de fraude
-- [ ] Déployer le consumer dans le Cloud
-- [ ] Publier le code source et les résultats sur GitHub
+The pipeline consists of three core components connected in a stream processing workflow:
 
-La description des étapes est disponible sur la page associée au projet.
+```
++------------------------+      +-------------------------+      +---------------------------------+
+| Transaction Producer   | ---> | Apache Kafka Broker     | ---> | Real-Time Consumer & Engine     |
+| (Batch 300 msgs)       |      | (Blent Managed Stream)  |      | (Multi-Model ML / Cloud Run)    |
++------------------------+      +-------------------------+      +---------------------------------+
+```
 
-> TODO : Cocher les cases au fur et à mesure de l'avancement.
+1. **Producer (`src/producer.py`)**: Reads raw historical transaction data from batch files and streams payloads to the Kafka topic in configurable batches of **300 transactions**.
+2. **Kafka Broker**: Managed event streaming infrastructure provided by the Blent platform (`financial-transactions` topic).
+3. **Consumer (`src/consumer.py`)**: Real-time event consumer that ingests streamed transaction payloads, extracts feature vectors, routes transactions to band-specific machine learning models, and computes live operational metrics.
 
-## Structure du projet
+---
 
-Le dépôt Git contient les éléments suivantes.
+## 2. Key Features & Contributions
 
-- `src/` contient les codes sources Python principaux du projet, en particulier les codes du producer (déjà présent) et du consumer.
-- `data/` contient les données du projet.
-- `config/` contient les configurations et paramètres du projet.
-- `LICENSE.txt` : licence du projet.
-- `requirements.txt` : liste des dépendances Python nécessaires.
-- `README.md` : fichier d'accueil.
+* **Multi-Model Band Architecture**: Replaces monolithic classification with targeted Logistic Regression models trained on specific transaction amount intervals to minimize misclassification errors.
+* **Custom Financial Cost Scorer**: Optimizes decision thresholds and model hyperparameters based on true business risk—penalizing unrecovered missed frauds heavily relative to customer alert investigation costs.
+* **Dual-Window Live Monitoring**: Calculates aggregated statistics per **1-second execution cycle** and across a **30-second sliding window**, outputting live performance metrics to the console and structured log files.
+* **Serverless Container Deployment**: Packaged into a Docker container and deployed as a **GCP Cloud Run Worker Pool** for background event stream consumption without exposing public HTTP endpoints.
 
-## Premiers pas
+---
 
-Les instructions suivantes permettent d'exécuter le projet sur son PC.
+## 3. Machine Learning Strategy
 
-### Pré-requis
+### 3.1 Monetary Amount Band Segmentation
+To meet strict client error specifications ($\text{False Negatives} \le 10\%$, $\text{False Positives} \le 20\%$), transactions are partitioned into 6 distinct financial amount bands. Each band is evaluated by a dedicated, hyperparameter-tuned `scikit-learn` Logistic Regression model:
 
-Le projet nécessite Python 3 d'installé sur le système.
+| Band Index | Amount Range ($) | Target Fraud Behavior & Model Artifact |
+| :---: | :--- | :--- |
+| **0** | $[0; 200{,}000>$ | High-volume everyday transfers (`fraud_model_0.joblib`) |
+| **1** | $[200{,}000; 500{,}000>$ | Mid-tier commercial payments (`fraud_model_1.joblib`) |
+| **2** | $[500{,}000; 1{,}500{,}000>$ | Large corporate transactions (`fraud_model_2.joblib`) |
+| **3** | $[1{,}500{,}000; 3{,}000{,}000>$ | High-value account drains (`fraud_model_3.joblib`) |
+| **4** | $[3{,}000{,}000; 10{,}000{,}000>$ | Institutional transfer spikes (`fraud_model_4.joblib`) |
+| **5** | $[10{,}000{,}000; \infty>$ | Max-cap anomaly events (`fraud_model_5.joblib`) |
 
-> TODO : Ne pas hésiter à compléter/adapter cette partie en fonction des dépendances logicielles.
+### 3.2 Custom Business Cost Metric ($K = 1{,}546$)
 
-### Installation
+Rather than evaluating models on symmetric accuracy, model selection and grid-search cross-validation use a **custom financial loss function**:
 
-1. Cloner le projet Git.
-	```
-	git clone https://github.com/blent-ai/Projet-Data-Engineering-Kafka-Fraud.git
-	```
-2. Installer les dépendances du fichier `requirements.txt` dans un environnement virtuel.
+$$
+\text{Total Cost} = (FN \times \text{Cost}_{FN}) + (FP \times \text{Cost}_{FP})
+$$
 
-	**Linux / MacOS**
-	```
-	python3 -m venv venv/
-	source venv/bin/activate
-	pip install -r requirements.txt
-	```
-	**Windows**
-	```
-	python3 -m venv venv/
-	C:\<chemin_dossir>\venv\Scripts\activate.bat
-	pip install -r requirements.txt
-	```
+The weighting ratio $K$ is derived from the client's error specification and the class imbalance, not from an arbitrary assumption:
 
-> TODO :
-> - Remplir le fichier `requirements.txt` pour y ajouter les dépendances (Pandas, PySpark, FindSpark, etc).
-> - Compléter la procédure d'installation pour l'adapter en fonction des besoins (cluster Dataproc, EMR, etc).
+$$
+K = \frac{\text{Cost}_{FN}}{\text{Cost}_{FP}}
+  = 2 \times \frac{N}{P}
+  = 2 \times 773
+  \approx 1{,}546
+$$
 
-### Démarrage
+* **False Negative ($FN$) Cost**: one missed fraud is reimbursed in full by the bank, with no recovery. It is weighted as $K$ false positives.
+* **False Positive ($FP$) Cost**: customer notification and manual case investigation — the reference unit ($1$).
+* **Interpretation**: since the client tolerates up to $10\%$ of $P$ in missed frauds and $20\%$ of $N$ in false alerts, the tolerated count ratio is $\frac{0.10\,P}{0.20\,N} = \frac{1}{2N/P}$. Setting $K = 2N/P$ makes one $FN$ weigh exactly as many $FP$ as the specification tolerates, so both constraints saturate at the optimum.
 
-> TODO : Expliquer en quelques lignes et avec des exemples de ligne de commande comment l'utilisateur peut entraîner ou utiliser lui-même le modèle. 
+Models are tuned with regularisation strength and class balancing to minimize total financial loss.
 
-## Licence
+---
 
-*Ce projet est proposé par <a href="https://blent.ai">Blent.ai</a>. Les données utilisées pour ce projet peuvent être soumises à des droits d'auteur et de propriété intellectuelle. Blent.ai ne peut être responsable des utilisations faites des données utilisées dans le cadre de ce projet.*
+## 4. Real-Time Consumer & Window Monitoring
 
-> TODO : Ajouter les licences supplémentaires au projet (autres données, outils propriétaires, etc).
+As the consumer processes incoming batches from Kafka, it maintains stream state and reports performance metrics at two temporal granularities:
+
+* **1-Second Cycle Metrics**: Measures immediate batch throughput, ingested volume, predicted fraud count, and model inference latency.
+* **30-Second Sliding Window**: Computes rolling metrics including transaction velocity, cumulative fraud count, estimated fraud exposure ($\$$), and alert rate.
+
+All metrics are logged to standard output for live telemetry and written to `/logs/consumer_metrics.log` for persistence.
+
+---
+
+## 5. Repository Structure
+
+```
+.
+├── src/
+│   ├── producer.py        # Streams transaction payloads in batches of 300
+│   ├── consumer.py        # Real-time Kafka consumer & dual-window aggregator
+│   └── model_utils.py     # Feature transformation & amount band inference logic
+├── models/                # Pre-trained joblib artifacts (fraud_model_0..5)
+├── config/                # Kafka connection & topic parameters
+├── docker/
+│   └── Dockerfile         # Production runtime environment definition
+├── data/                  # Sample raw batch transaction dataset
+├── requirements.txt       # Dependencies (kafka-python, scikit-learn, pandas)
+└── README.md              # Project documentation
+```
+
+---
+
+## 6. Deployment & Operations
+
+### 6.1 Prerequisites & Installation
+Ensure Python 3.10+ and Docker are installed locally.
+
+```bash
+# Clone repository
+git clone [suspicious link removed]
+cd Kafka_Fraud
+
+# Create virtual environment & install dependencies
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+```
+
+### 6.2 Local Execution
+
+1. **Start the Consumer**:
+
+```
+python3 src/consumer.py
+
+```
+
+1. **Start the Producer** (in a separate terminal):
+
+```
+python3 src/producer.py --batch-size 300
+
+```
+
+### 6.3 Docker Containerization
+
+Build and run the consumer container locally:
+
+```bash
+# Build Docker image
+docker build -t kafka-fraud-consumer:latest -f docker/Dockerfile .
+
+# Run container locally
+docker run --rm --name fraud-consumer kafka-fraud-consumer:latest
+
+```
+
+### 6.4 GCP Cloud Run Worker Pool Deployment
+
+The consumer application is deployed as a pull-based **Cloud Run Worker Pool** on Google Cloud Platform:
+
+```bash
+# Tag and push image to GCP Artifact Registry
+docker tag kafka-fraud-consumer:latest gcr.io/YOUR_PROJECT_ID/kafka-fraud-consumer:latest
+docker push gcr.io/YOUR_PROJECT_ID/kafka-fraud-consumer:latest
+
+# Deploy to Cloud Run Worker Pools
+gcloud run worker-pools deploy kafka-fraud-consumer \
+  --image gcr.io/YOUR_PROJECT_ID/kafka-fraud-consumer:latest \
+  --region europe-west1 \
+  --instances 1
+
+# Stop execution when idle
+gcloud run worker-pools update kafka-fraud-consumer --instances=0
+```
